@@ -1,9 +1,13 @@
 /* StoreHub service worker.
  *
- * Cache "storehub-v1": cache-first for the app shell ('/', '/manifest.json',
+ * Cache "storehub-v2": cache-first for the app shell (index, manifest,
  * icons) and same-origin static assets; navigations fall back to the
  * cached shell when offline. Runtime-cached entries are only ever
  * same-origin GETs.
+ *
+ * Base-path aware: the app may be served from a sub-path (GitHub Pages
+ * project site, e.g. /storehub/). The base is derived from the service
+ * worker's own URL, so no build-time value is baked in.
  *
  * NEVER cached (network-only): Firebase traffic — Firestore, Auth
  * (identitytoolkit / securetoken), the Firebase auth handler — and any
@@ -11,14 +15,17 @@
  * inside the app itself, so there is nothing image-related to cache.
  */
 
-const CACHE_NAME = "storehub-v1";
+const CACHE_NAME = "storehub-v2";
+
+// The worker lives at <base>/sw.js, so its own path gives us the base.
+const BASE_PATH = self.location.pathname.replace(/sw\.js$/, "");
 
 const APP_SHELL = [
-  "/",
-  "/manifest.json",
-  "/icons/logo.svg",
-  "/icons/icon-192.png",
-  "/icons/icon-512.png",
+  BASE_PATH,
+  `${BASE_PATH}manifest.json`,
+  `${BASE_PATH}icons/logo.svg`,
+  `${BASE_PATH}icons/icon-192.png`,
+  `${BASE_PATH}icons/icon-512.png`,
 ];
 
 const FIREBASE_HOSTS = new Set([
@@ -77,14 +84,14 @@ self.addEventListener("fetch", (event) => {
 
   if (request.mode === "navigate") {
     event.respondWith(
-      caches.match("/").then((cached) => {
+      caches.match(BASE_PATH).then((cached) => {
         const network = fetch(request)
           .then((res) => {
             if (res && res.ok) {
               const copy = res.clone();
               caches
                 .open(CACHE_NAME)
-                .then((cache) => cache.put("/", copy))
+                .then((cache) => cache.put(BASE_PATH, copy))
                 .catch(() => {});
             }
             return res;

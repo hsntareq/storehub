@@ -1,5 +1,12 @@
 # Firebase & the StoreHub backend
 
+> The deployed app (GitHub Pages static export) never calls this
+> backend — it talks to Firestore directly from the browser via the
+> Firebase client SDK. This backend is for local / self-hosted use
+> only. The rules below describe the client-SDK access the deployed
+> app relies on; the Admin SDK path is for server-side verification
+> if that is ever wanted.
+
 ## Current state: no Admin SDK
 
 This backend does **not** initialise the Firebase Admin SDK, because no
@@ -41,26 +48,36 @@ treats Firebase as **client-side only** for now:
 
 ## What Firestore security rules must require (client SDK access, now)
 
-Until the Admin SDK is wired in, the client SDK talks to Firestore
-directly, so the rules are the only enforcement. They must require:
+The deployed app talks to Firestore directly from the browser, so the
+rules are the only enforcement. The real rules live in
+`firestore.rules` at this directory — paste that file into the Firebase
+console. In short:
 
-- **Signed-in user for everything** — no public read or write:
-  `allow read, write: if request.auth != null;` as the baseline.
-- **Users can only write their own orders** — an order document may be
-  created only when its `customerSerial` / `customerUid` matches the
-  signed-in user's UID, and only that user (or the shop's owner/manager)
-  may read or update it:
-  `allow create: if request.auth != null && request.resource.data.customerUid == request.auth.uid;`
-- **Shop owners/managers only manage their own shops** — shop settings,
-  product and order-status writes require the caller's UID to be listed in
-  the shop document's `ownerUids` / `managerUids` arrays.
-- **No client writes to ledgers** — customer `due` / `totalSpent` /
-  referral bonus fields are server-computed; clients get `deny` on those
-  fields and they are updated only through the backend (once the Admin SDK
-  is enabled) or a Cloud Function.
-- **Validate shapes** — require the expected field types on create (e.g.
-  `items` is a list, `total` is a number >= 0) so a client cannot store
-  arbitrary documents.
+- **Signed-in user for everything** — no public read or write.
+- **Users can only create their own orders** — an order document may be
+  created only when its `ownerUid` is the signed-in user's UID
+  (`allow create: if request.auth != null && request.resource.data.ownerUid == request.auth.uid;`).
+  Updates to an order are allowed to its owner or to one of the shop's
+  owners (matched by Google token email against the shop doc's
+  `ownerEmails`).
+- **Shop owners only manage their own shops** — shop settings, name,
+  description, referral offer and product writes require the caller's
+  email to be listed in the shop document's `ownerEmails`.
+- **Stock + order counter are the narrow exception** — any signed-in
+  user may update a shop doc, but only the `stock`, `lastOrderNo` and
+  `updatedAt` fields (customers decrement stock when they check out).
+- **Customers only their own doc** — a customer document may be created
+  or updated only when its `email` is the caller's Google email; shop
+  owners may also update customer docs (they record payments against
+  them).
+- **Payments are append-only; referral claims** are created by the
+  ordering customer and flipped pending → earned by the customer or the
+  shop owner.
+- **Seed bootstrap** — the first Google user to sign in seeds the demo
+  data; docs written by the seeder carry `seed: true` and the rules allow
+  those creates (see the comment at the top of `firestore.rules`). If
+  that trade-off ever stops being acceptable, seed from a trusted machine
+  with the Admin SDK instead and remove the `seed == true` clauses.
 
 ## What must never happen
 

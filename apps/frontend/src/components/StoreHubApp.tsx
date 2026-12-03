@@ -33,12 +33,14 @@ function runInlineScript(code: string): void {
   document.head.appendChild(el);
 }
 
-/** Fill the live cloud-status line the extraction left in the page. */
+/** Fill the live cloud-status line the extraction left in the page.
+ *  The Firestore bridge updates the same line as sync state changes
+ *  (see refreshCloudStatusUI in firestore-sync.ts). */
 function updateCloudStatus(host: HTMLElement): void {
   const el = host.querySelector("[data-cloud-status]");
   if (!el) return;
   el.textContent = isFirebaseConfigured
-    ? "on — orders sync to Firestore"
+    ? "☁️ Cloud: Firestore ready — sign in with Google to sync shops, orders & bonuses across devices"
     : "off — working locally on this device (add your Firebase config to switch it on)";
 }
 

@@ -1,0 +1,140 @@
+// StoreHub Firestore rules — project storehub-cg.
+//
+// Paste into Firebase console → Firestore Database → Rules, or deploy
+// with `firebase deploy --only firestore:rules` from apps/frontend
+// (firebase.json is not in the repo; the console paste is the
+// supported path for now).
+//
+// Principles:
+//  - Signed-in only. Nothing is readable or writable anonymously.
+//  - Orders are created only with ownerUid == your uid. Owners (the
+//    shop's ownerEmails, matched against your Google token email) may
+//    update orders in their shops (pack / collect / record payment);
+//    the ordering customer may update their own orders (pay at POS).
+//  - Shop settings / name / description / referral offer: owners only.
+//    Stock + lastOrderNo: any signed-in user, and ONLY those fields —
+//    customers decrement stock when they check out, and advance the
+//    order counter when they order.
+//  - Customers: you may create/update only the doc whose email is
+//    your Google email; shop owners may also update customer docs
+//    (they record payments against them).
+//  - Payments are append-only; referral claims are created by the
+//    ordering customer and may be flipped pending -> earned by the
+//    customer or the shop owner.
+//  - Never open these rules. `seed: true` below is a deliberate
+//    bootstrap carve-out: the first Google user to sign in seeds the
+//    demo catalogue / customers / orders (the app has no Admin SDK
+//    and no service-account key). Anyone signed in could technically
+//    write a doc flagged seed — the data is demo data and shop owners
+//    can correct it. If that trade-off ever stops being acceptable,
+//    seed from a trusted machine with the Admin SDK instead and remove
+//    the `seed == true` clauses.
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function myEmail() {
+      return request.auth.token.email;
+    }
+
+    function isShopOwner(shopId) {
+      return signedIn() && myEmail() != null
+        && get(/databases/$(database)/documents/shops/$(shopId))
+             .data.ownerEmails.hasAny([myEmail()]);
+    }
+
+    function isAnyShopOwner() {
+      return signedIn() && myEmail() != null
+        && get(/databases/$(database)/documents/config/owners)
+             .data.byEmail.keys().hasAny([myEmail()]);
+    }
+
+    // The write only touches stock / the order counter (and the
+    // timestamp) — the customer-checkout path.
+    function onlyStockAndCounter() {
+      return request.resource.data.diff(resource.data)
+        .affectedKeys().hasOnly(['stock', 'lastOrderNo', 'updatedAt']);
+    }
+
+    match /shops/{shopId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && (request.resource.data.ownerEmails.hasAny([myEmail()])
+            || request.resource.data.seed == true);
+      allow update: if isShopOwner(shopId)
+        || (signedIn() && onlyStockAndCounter());
+      allow delete: if false;
+
+      match /products/{productId} {
+        allow read: if signedIn();
+        allow create, update: if isShopOwner(shopId)
+          || request.resource.data.seed == true;
+        allow delete: if false;
+      }
+    }
+
+    match /customers/{customerId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && (request.resource.data.email == myEmail()
+            || request.resource.data.seed == true);
+      allow update: if signedIn()
+        && (resource.data.email == myEmail()
+            || isAnyShopOwner());
+      allow delete: if false;
+    }
+
+    match /orders/{orderId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if signedIn()
+        && (resource.data.ownerUid == request.auth.uid
+            || isShopOwner(resource.data.shopId));
+      allow delete: if false;
+    }
+
+    match /payments/{paymentId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.createdByUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /referralClaims/{claimId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.customerUid == request.auth.uid;
+      allow update: if signedIn()
+        && (resource.data.customerUid == request.auth.uid
+            || isShopOwner(resource.data.shopId));
+      allow delete: if false;
+    }
+
+    match /meta/seed {
+      allow read: if signedIn();
+      allow create, update: if signedIn();
+      allow delete: if false;
+    }
+
+    match /config/owners {
+      allow read: if signedIn();
+      allow create: if signedIn();
+      allow update: if isAnyShopOwner();
+      allow delete: if false;
+    }
+
+    match /config/team {
+      allow read: if signedIn();
+      allow create: if signedIn();
+      allow update: if isAnyShopOwner();
+      allow delete: if false;
+    }
+  }
+}

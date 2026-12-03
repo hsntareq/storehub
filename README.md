@@ -9,10 +9,41 @@ basic store-management settings. Built by **CoderGens**.
 > (TypeScript, App Router) — the same stack as BJI OMS. Database **Cloud
 > Firestore**, login **Firebase Google Auth** (Spark free plan).
 >
+> **Deployment:** the Next.js frontend builds as a **static export** and
+> is deployed to **GitHub Pages** (see `.github/workflows/deploy-pages.yml`,
+> live at `https://hsntareq.github.io/storehub/` once Pages is enabled).
+> **All data flows through the Firebase client SDK from the browser** —
+> the deployed app never calls the NestJS backend (GitHub Pages cannot
+> run a server). The backend stays in this repo for local / self-hosted
+> use only.
+>
 > This rebuild replaces the earlier single-file demo (`store-ordering-app.html`,
 > v79). The demo is kept as the reference implementation inside the frontend
 > (see `apps/frontend/README.md`); new screens should be built as React
 > components, not added to the legacy file.
+
+## Where data lives (Firestore is the source of truth)
+
+`apps/frontend/src/lib/firestore-sync.ts` is the cloud bridge. The first
+Google-signed-in session seeds Firestore from the app's own data, and
+every later session hydrates from it — so shops, prices, stock,
+customers, orders and referral bonuses are the same on any device:
+
+| Collection | Contents |
+| --- | --- |
+| `shops/{kind}` (+ `products/{id}`) | The 20 shops (settings, owner emails, stock, last order no.) and their catalogues |
+| `customers/{serial-or-uid}` | Demo customers by serial (`CUS-001`…`CUS-007`); other Google users by Firebase uid |
+| `orders/{orderId}` | Orders — doc id is the legacy order id (`SR-2482`, …), so retries never duplicate |
+| `payments/{paymentId}` | One doc per recorded payment (append-only) |
+| `referralClaims/{orderId}` | One claim per referred order (pending → earned when paid) |
+| `meta/seed`, `config/owners`, `config/team` | Seed marker, shop-owner map, registered shop managers |
+
+localStorage is only an **offline cache + outbox** (`storehub-cloud-queue`):
+writes made offline queue there and sync when the phone is back online
+and signed in. Demo accounts (no Google sign-in) stay local-only by
+design — the cloud needs a real Google sign-in. See
+`apps/frontend/firestore.rules` for the rules (signed-in only; owners
+manage their shops; customers write only their own orders).
 
 ## Repo structure
 
@@ -58,9 +89,13 @@ Production build:
 
 ```bash
 npm run build
-npm run start:backend   # serves the compiled NestJS API on :3001
-npm run start:frontend  # serves the Next.js app on :3000
+npm run start:backend   # optional: serves the compiled NestJS API on :3001
+npm run start:frontend  # serves the static export (apps/frontend/out) on :3000
 ```
+
+The static export is what GitHub Pages serves. `npm run start:frontend`
+serves the same `out/` directory locally, with no backend running — that
+is the deployment configuration, so test it that way.
 
 ## Firebase setup (Firebase console, your project)
 
@@ -69,33 +104,25 @@ hard-coded anywhere in this repo.
 
 1. **Firestore** — create the database if it is not created yet
    (Firestore Database → Create database, production mode, region of your
-   choice). The app writes to the `orders` and `customers` collections.
+   choice). The app writes to the collections listed under "Where data
+   lives" above.
 2. **Authentication → Sign-in method** — enable the **Google** provider.
    Email/Password can stay as it is; the app only uses Google sign-in.
 3. **Authentication → Settings → Authorized domains** — add every origin
-   the app runs on: `localhost`, your dev/preview domain, and your production
-   domain. Google sign-in fails with `auth/unauthorized-domain` for origins
-   that are not listed.
-4. **Firestore rules** — do NOT use open rules. Minimum safe rules
-   (Firestore Database → Rules):
-
-```js
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /orders/{orderId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null
-        && request.resource.data.ownerUid == request.auth.uid;
-      allow update: if request.auth != null
-        && resource.data.ownerUid == request.auth.uid;
-    }
-    match /customers/{customerId} {
-      allow read, write: if request.auth != null;
-    }
-  }
-}
-```
+   the app runs on: `localhost`, your dev/preview domain, and
+   `hsntareq.github.io` for the GitHub Pages site. Google sign-in fails
+   with `auth/unauthorized-domain` for origins that are not listed.
+4. **Firestore rules** — do NOT use open rules. The rules live in
+   `apps/frontend/firestore.rules` — paste that file into Firestore
+   Database → Rules (or `firebase deploy --only firestore:rules`). In
+   short: signed-in only; orders are created only with
+   `ownerUid == your uid`; shop settings/names only by that shop's owners
+   (`ownerEmails`); stock + the order counter may be updated by any
+   signed-in user and only those fields; customers only their own doc
+   (matched by email); payments append-only; referral claims by the
+   ordering customer. The first Google user to sign in seeds the demo
+   data (`seed: true` bootstrap carve-out — see the comment at the top
+   of the rules file).
 
 Without rules like these the app falls back to local-only mode and shows
 "Cloud sync unavailable" in the dashboard.
@@ -137,17 +164,40 @@ automatically when the phone comes back online.
 
 ## Deploying
 
-- **Frontend** — Vercel (Next.js) or any Node host. Set the
-  `NEXT_PUBLIC_FIREBASE_*` env vars in the host dashboard.
-- **Backend** — a VPS with PM2, like BJI OMS
+- **Frontend (the live app) — GitHub Pages, automatic.**
+  `.github/workflows/deploy-pages.yml` builds the static export and
+  deploys it on every push to `master`. One-time setup (repo owner):
+  Settings → Pages → Source: **GitHub Actions**; add the
+  `NEXT_PUBLIC_FIREBASE_*` web-config values as repository secrets
+  (without them the build succeeds but the site runs local-only); add
+  `hsntareq.github.io` to Firebase authorized domains; paste
+  `apps/frontend/firestore.rules` into the Firestore console. Live URL:
+  `https://hsntareq.github.io/storehub/`.
+- **Backend — optional, VPS only.** A VPS with PM2, like BJI OMS
   (`ecosystem.config.js` is included as a starting point): build, then
-  `pm2 start ecosystem.config.js`; put nginx in front (`/` → :3000,
-  `/api/` → :3001) or run the API on its own subdomain.
+  `pm2 start ecosystem.config.js`. The deployed Pages app does not use
+  it; it is for local development and self-hosted use.
 
 ## Honest limitations
 
-- **No live deployment yet.** This repo is the code; nothing here is a live
-  URL. The previous static demo is still the only live preview.
+- **GitHub Pages is the live deployment, but it still needs the
+  one-time setup above** (Pages source: GitHub Actions, repo secrets,
+  authorized domain, Firestore rules). Until that is done, the code is
+  ready but nothing is live at the Pages URL.
+- **No server-side truth.** Order totals are computed in the browser and
+  stored as the client reports them; a modified client could submit a
+  wrong total. Order numbers come from per-device counters and can
+  collide if two phones order in the same shop at the same moment (the
+  Firestore doc id dedupes, so the later write merges into the earlier
+  doc). Fixing both properly needs a server — a Cloud Function, or the
+  NestJS backend on a VPS with the Admin SDK — and is not in this step.
+- **Demo accounts are local-only and UI-only.** Picking a demo account
+  (or the Shop Owner role) needs no password and gives full owner
+  screens on that device; it cannot touch Firestore (cloud writes need
+  a real Google sign-in), but it must be removed before the app is used
+  with real shops and real money.
+- **Push notifications need a server** (Cloud Functions on the Blaze
+  plan, or the NestJS backend). The app today notifies in-app only.
 - **Images are placeholders.** Product images in the repo are 1px
   placeholders (the full demo with real images lives in the Muse preview);
   real images belong in `apps/frontend/public/images/` and referenced from
