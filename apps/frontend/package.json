@@ -1,0 +1,30 @@
+{
+  "dependencies": {
+    "firebase": "^12.0.0",
+    "next": "^15.5.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "description": "StoreHub frontend \u2014 Next.js PWA for store ordering and management (20 demo shops). The v79 legacy demo is mounted inside the App Router as the migration starting point; Firebase Firestore + Google Auth via the client SDK.",
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.7.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "name": "storehub-frontend",
+  "private": true,
+  "scripts": {
+    "build": "next build",
+    "dev": "next dev -p 3000",
+    "lint": "next lint",
+    "start": "next start -p 3000",
+    "icons": "node scripts/generate-icons.mjs",
+    "prebuild": "npm run icons",
+    "predev": "npm run icons"
+  },
+  "version": "1.0.0"
+}
